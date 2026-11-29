@@ -97,8 +97,8 @@ def composition_term(seq):
 # a run of 20 or more scores 0, and in between it falls in a straight line.
 def repeat_term(seq):
     longest = max(len(list(group)) for _, group in itertools.groupby(seq))
-    return 1 - _ramp(longest, 8, 20)
-
+    # return 1 - _ramp(longest, 8, 20)
+    return 1 - _ramp(longest, 3, 8)
 
 # terms
 # Input: seq, a DNA string.
@@ -106,6 +106,10 @@ def repeat_term(seq):
 # Purpose: computes every score for one sequence so you can see which one is
 # pulling the reward down.
 def terms(seq):
+
+    """
+    returns folding, complexity, composition, repeat
+    """
     return (
         folding_term(seq),
         complexity_term(seq),
