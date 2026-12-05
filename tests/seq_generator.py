@@ -75,7 +75,7 @@ def generate_dna(
 
 # generate sequence
 
-prompt = "[BOS]"
+prompt = ""
 
 sequence = generate_dna(
     model=model,
