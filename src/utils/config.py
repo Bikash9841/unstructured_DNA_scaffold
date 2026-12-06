@@ -6,7 +6,8 @@ from pathlib import Path
 ROOT          = Path(__file__).resolve().parents[2]
 DATA_DIR      = ROOT / "data"
 ARTIFACTS_DIR = ROOT / "artifacts"
-OUTPUTS_DIR   = ROOT / "outputs"
+OUTPUTS_DIR_PLOT = ROOT / "outputs/plots"
+OUTPUTS_DIR_METRIC = ROOT / "outputs/metrics"
 
 BASE_CHECKPOINT = "LongSafari/hyenadna-medium-160k-seqlen-hf"
 FASTA_NAME      = "bc25mer.240k.fasta"
