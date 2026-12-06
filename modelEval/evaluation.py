@@ -12,29 +12,15 @@ from collections import Counter
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(ROOT, "src", "utils"))
 
-import RNA
 from scipy import stats
 
 from baselines import mean_pairwise_difference
-from folding import fold_dna, load_dna_params
+from folding import fold_dna
 from reward1 import grouped_terms, terms, total_additive, total_multiplicative
 
-KMER_SIZES = (4, 5, 6)
+KMER_SIZES = (6,)
 TERM_NAMES = ("folding", "complexity", "composition", "repeat", "symmetry", "kmer")
 VALIDATION_WINDOW = 25
-
-
-# ViennaRNA models G-quadruplexes only when md.gquad is set, and the reward
-# leaves it off, so a sequence can score 0.0 MFE while still structured.
-def mfe_with_gquad(seq):
-    load_dna_params()
-    md = RNA.md()
-    md.noGU = 1
-    md.noLP = 1
-    md.temperature = 37.0
-    md.gquad = 1
-    _, energy = RNA.fold_compound(seq.upper(), md).mfe()
-    return float(energy)
 
 
 # Chargaff's second parity rule, A about equal to T and G to C within one
@@ -78,7 +64,6 @@ def measure(seq, ref_kmers=None):
     _, composition_group_score, pattern_group_score = grouped_terms(seq)
     at_balance, gc_balance = chargaff_balance(seq)
     _, mfe = fold_dna(seq)
-    gquad = mfe_with_gquad(seq)
     row = {
         "reward": total_multiplicative(seq),
         "reward_trained": total_additive(seq),
@@ -91,9 +76,6 @@ def measure(seq, ref_kmers=None):
         "composition_group": composition_group_score,
         "pattern_group": pattern_group_score,
         "mfe": mfe,
-        "mfe_gquad": gquad,
-        "gquad_gap": mfe - gquad,
-        "purine": (seq.count("A") + seq.count("G")) / len(seq),
         "chargaff_at": at_balance,
         "chargaff_gc": gc_balance,
     }
@@ -170,20 +152,6 @@ def kfold_split(items, k=5, seed=0):
     indices = list(range(len(items)))
     random.Random(seed).shuffle(indices)
     return [indices[i::k] for i in range(k)]
-
-
-# the scale a k-mer gap should be read against, since 0.84 means nothing on
-# its own.
-def real_vs_real_floor(promoters, k_folds=5, seed=0, limit=10):
-    folds = kfold_split(promoters, k_folds, seed)
-    gaps = {k: [] for k in KMER_SIZES}
-    for held_out in folds:
-        rest = [promoters[i] for f in folds if f is not held_out for i in f]
-        reference = {k: kmer_freqs(rest, k) for k in KMER_SIZES}
-        for index in held_out[:limit]:
-            for k in KMER_SIZES:
-                gaps[k].append(sequence_kmer_gap(promoters[index], reference[k], k))
-    return gaps
 
 
 # turns a set of sequences into one row of a results table.

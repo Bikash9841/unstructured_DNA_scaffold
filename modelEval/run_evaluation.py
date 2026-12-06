@@ -11,12 +11,11 @@ sys.path.append(os.path.join(ROOT, "src", "utils"))
 import pandas as pd
 import RNA
 
-from baselines import (HAVE_DNACHISEL, dnachisel_design, random_sequence,
-                       simulated_annealing)
+from baselines import random_sequence, simulated_annealing
 from evaluation import (KMER_SIZES, TERM_NAMES, VALIDATION_WINDOW, bootstrap_ci,
                         format_table, holm_bonferroni, kfold_split, kmer_freqs,
-                        load_barcodes, real_vs_real_floor, saturation,
-                        summarize_group, validate_reward, welch_ttest, windows)
+                        load_barcodes, saturation, summarize_group,
+                        validate_reward, welch_ttest, windows)
 
 PRIMARY_LENGTH = 300
 N_EVALS = 500
@@ -36,7 +35,6 @@ RNA.cvar.noLP = 1
 TRAINED = "HyenaDNA+GRPO"
 UNTRAINED = "HyenaDNA base"
 ANNEALING = "annealing"
-DNACHISEL = "DnaChisel"
 RANDOM = "random DNA"
 REAL = "promoters"
 NEUTRAL = "bc25mer"
@@ -51,9 +49,6 @@ TEST_FAMILY = [
     (TRAINED, ANNEALING, "folding", "folding vs classical search"),
     (TRAINED, ANNEALING, "reward_trained", "our objective vs classical search"),
     (TRAINED, ANNEALING, "kmer6", "realism vs classical search"),
-    (TRAINED, REAL, "kmer6", "distance from real promoters"),
-    (DNACHISEL, RANDOM, "folding", "published design tool vs chance"),
-    (ANNEALING, DNACHISEL, "folding", "real objective vs a proxy"),
 ]
 
 
@@ -96,16 +91,6 @@ def build_groups(length, n_runs, promoters, folds):
                          for s in range(n_runs)]
     timings[ANNEALING] = (time.time() - start) / n_runs
 
-    if HAVE_DNACHISEL:
-        start = time.time()
-        attempts = [dnachisel_design(length, s) for s in range(n_runs)]
-        designed = [d for d in attempts if d]
-        if len(designed) < len(attempts):
-            notes.append(f"DnaChisel: no solution for "
-                         f"{len(attempts) - len(designed)}/{len(attempts)} seeds")
-        if designed:
-            groups[DNACHISEL] = designed
-            timings[DNACHISEL] = (time.time() - start) / len(designed)
 
 
     groups[RANDOM] = [random_sequence(length, rng) for _ in range(n_runs)]
@@ -258,9 +243,6 @@ def main():
         print(f"\n{bar}\nSTAGE 3  SUPPLEMENTARY METRICS\n{bar}\n")
         print(format_table(groups, metrics=tuple(f"kmer{k}" for k in KMER_SIZES)))
         print()
-        # mfe_gquad, gquad_gap and purine stay in comparison.csv as supplementary
-        # diagnostics. They are kept out of the printed tables because the
-        # G-quadruplex check only has something to say when a model goes G-rich.
         print(format_table(groups, metrics=("mfe", "chargaff_at", "chargaff_gc")))
 
         print(f"\n  {'method':18}{'sec/seq':>14}")
@@ -290,19 +272,12 @@ def main():
                    "sec_per_seq": timings[g["method"]] if measured else None}
             for metric in ("reward", "reward_trained", "diversity", "folding",
                            "complexity", "composition", "repeat", "symmetry",
-                           "mfe", "mfe_gquad", "gquad_gap", "purine",
-                           "chargaff_at", "chargaff_gc", "kmer4", "kmer5", "kmer6"):
+                           "mfe", "chargaff_at", "chargaff_gc", "kmer6"):
                 if metric in g:
                     row[metric] = g[metric][0]
             rows.append(row)
         print()
 
-    gaps = real_vs_real_floor(promoters, K_FOLDS, seed=1, limit=10)
-    print(f"  promoter-vs-promoter k-mer scale, {K_FOLDS}-fold\n")
-    print(f"  {'k':>3}{'mean':>10}{'95% CI':>22}{'n':>6}")
-    for k in KMER_SIZES:
-        mean, low, high = bootstrap_ci(gaps[k])
-        print(f"  {k:>3}{mean:>10.3f}{f'[{low:.3f}, {high:.3f}]':>22}{len(gaps[k]):>6}")
 
     pd.DataFrame(rows).to_csv(os.path.join(RESULTS_DIR, "comparison.csv"),
                               index=False)

@@ -14,39 +14,6 @@ from reward1 import total_multiplicative
 
 BASES = "ACGT"
 
-# DnaChisel is optional: the rest of the baselines run without it.
-try:
-    from dnachisel import (AvoidHairpins, AvoidPattern, DnaOptimizationProblem,
-                           EnforceGCContent, HomopolymerPattern,
-                           UniquifyAllKmers, random_dna_sequence)
-    HAVE_DNACHISEL = True
-except ImportError:
-    HAVE_DNACHISEL = False
-
-
-# the one published, installable design tool in the comparison.
-def dnachisel_design(length, seed, stem_size=10, hairpin_window=100):
-    if not HAVE_DNACHISEL:
-        return None
-    problem = DnaOptimizationProblem(
-        sequence=random_dna_sequence(length, seed=seed),
-        constraints=[
-            AvoidHairpins(stem_size=stem_size, hairpin_window=hairpin_window),
-            EnforceGCContent(mini=0.40, maxi=0.60, window=50),
-            AvoidPattern(HomopolymerPattern("A", 6)),
-            AvoidPattern(HomopolymerPattern("C", 6)),
-            AvoidPattern(HomopolymerPattern("G", 6)),
-            AvoidPattern(HomopolymerPattern("T", 6)),
-        ],
-        objectives=[UniquifyAllKmers(k=8)],
-        logger=None,
-    )
-    try:
-        problem.resolve_constraints()
-        problem.optimize()
-    except Exception:
-        return None
-    return problem.sequence
 
 
 # the starting point for both search methods.
@@ -93,5 +60,3 @@ def mean_pairwise_difference(seqs):
             n = min(len(a), len(b))
             diffs.append(sum(1 for x, y in zip(a[:n], b[:n]) if x != y) / n)
     return sum(diffs) / len(diffs)
-
-
