@@ -1,50 +1,59 @@
 import math
 import os
+import warnings
 import random
 import sys
 from collections import Counter
 
-# Puts the project root on the import path so this file can be run from any
-# folder, including VS Code's Run button. __file__ is this script's own path, so
-# unlike "..", it does not depend on where python was launched from.
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Puts src/utils on the import path so this file can be run from any folder,
+# including VS Code's Run button. __file__ is this script's own path, so unlike
+# "..", it does not depend on where python was launched from. reward1 imports
+# folding directly, so that one directory is all that is needed.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(ROOT, "src", "utils"))
 
+import RNA
 from scipy import stats
 
-from folding import fold_dna
-from reward import terms, total_multiplicative
+from baselines import mean_pairwise_difference
+from folding import fold_dna, load_dna_params
+from reward1 import grouped_terms, terms, total_additive, total_multiplicative
 
 KMER_SIZES = (4, 5, 6)
+TERM_NAMES = ("folding", "complexity", "composition", "repeat", "symmetry", "kmer")
+VALIDATION_WINDOW = 25
 
 
-# chargaff_balance
-# Input: seq, a DNA string.
-# Output: two numbers from 0 to 1, (A/T balance, G/C balance).
-# Purpose: Chargaff's second parity rule says that within one DNA strand A is
-# roughly equal to T and G is roughly equal to C. Real DNA obeys it; the reward
-# never checks it. 1.0 means perfectly balanced, 0.0 means one base is absent.
-# This is what catches a sequence that avoids folding by starving one partner.
+# ViennaRNA models G-quadruplexes only when md.gquad is set, and the reward
+# leaves it off, so a sequence can score 0.0 MFE while still structured.
+def mfe_with_gquad(seq):
+    load_dna_params()
+    md = RNA.md()
+    md.noGU = 1
+    md.noLP = 1
+    md.temperature = 37.0
+    md.gquad = 1
+    _, energy = RNA.fold_compound(seq.upper(), md).mfe()
+    return float(energy)
+
+
+# Chargaff's second parity rule, A about equal to T and G to C within one
+# strand. 1.0 is balanced, 0.0 means one base is absent.
 def chargaff_balance(seq):
     a, c, g, t = (seq.count(b) for b in "ACGT")
     return min(a, t) / max(a, t, 1), min(g, c) / max(g, c, 1)
 
 
-# kmer_freqs
-# Input: seqs, a list of DNA strings. k, the k-mer length.
-# Output: a dict mapping each k-mer to its frequency.
-# Purpose: summarizes composition. Used at k of 4, 5 and 6, which the reward
-# never looks at, so it is a held-out measure of realism.
+# summarizes composition.
 def kmer_freqs(seqs, k):
     counts = Counter(s[i:i + k] for s in seqs for i in range(len(s) - k + 1))
     total = sum(counts.values())
+    if total == 0:
+        return {}
     return {kmer: n / total for kmer, n in counts.items()}
 
 
-# js_divergence
-# Input: p and q, two k-mer frequency dicts.
-# Output: a number from 0 to 1, lower meaning more similar.
-# Purpose: Jensen-Shannon divergence between two compositions. Symmetric, and
-# finite even when one side lacks a k-mer the other has.
+# Jensen-Shannon divergence between two compositions.
 def js_divergence(p, q):
     total = 0.0
     for key in set(p) | set(q):
@@ -57,37 +66,34 @@ def js_divergence(p, q):
     return total
 
 
-# sequence_kmer_gap
-# Input: seq, one DNA string. ref_freqs, the reference k-mer frequencies from a
-# held-out set of real promoters. k, the k-mer length.
-# Output: one number, lower meaning the sequence looks more like real DNA.
-# Purpose: measures realism for a single sequence rather than for a whole group.
-# Pooling every sequence of a method into one frequency table gives one number
-# with no spread, which cannot be bootstrapped or tested. Scoring each sequence
-# on its own gives one value per sequence, so the same confidence intervals and
-# paired t-tests used for the reward apply to realism as well.
+# realism for one sequence, so it carries a spread and can be tested.
 def sequence_kmer_gap(seq, ref_freqs, k):
     return js_divergence(kmer_freqs([seq], k), ref_freqs)
 
 
-# measure
-# Input: seq, a DNA string. ref_kmers, a dict of k to reference k-mer
-# frequencies, or None to skip the realism metrics.
-# Output: a dict of every per-sequence number we report.
-# Purpose: one place that defines what gets measured, so every method is scored
-# identically. Folding and the reward come from our objective; MFE, the two
-# Chargaff balances and the k-mer gaps are all held out from it.
+# one place that defines what gets measured, so every method is scored
+# identically.
 def measure(seq, ref_kmers=None):
-    folding, complexity, composition, repeat = terms(seq)
+    folding, complexity, composition, repeat, symmetry, kmer = terms(seq)
+    _, composition_group_score, pattern_group_score = grouped_terms(seq)
     at_balance, gc_balance = chargaff_balance(seq)
     _, mfe = fold_dna(seq)
+    gquad = mfe_with_gquad(seq)
     row = {
         "reward": total_multiplicative(seq),
+        "reward_trained": total_additive(seq),
         "folding": folding,
         "complexity": complexity,
         "composition": composition,
         "repeat": repeat,
+        "symmetry": symmetry,
+        "kmer_term": kmer,
+        "composition_group": composition_group_score,
+        "pattern_group": pattern_group_score,
         "mfe": mfe,
+        "mfe_gquad": gquad,
+        "gquad_gap": mfe - gquad,
+        "purine": (seq.count("A") + seq.count("G")) / len(seq),
         "chargaff_at": at_balance,
         "chargaff_gc": gc_balance,
     }
@@ -97,14 +103,7 @@ def measure(seq, ref_kmers=None):
     return row
 
 
-# bootstrap_ci
-# Input: values, a list of numbers. n_boot, how many resamples. alpha, so 0.05
-# gives a 95 percent interval. seed, for reproducibility.
-# Output: (mean, low, high).
-# Purpose: a confidence interval without assuming the values are normal. This is
-# the bootstrap procedure from the Model Evaluation lecture: resample the values
-# with replacement, recompute the mean, repeat, then take percentiles of those
-# means. Use it on any metric where you want error bars.
+# a confidence interval without assuming normality.
 def bootstrap_ci(values, n_boot=2000, alpha=0.05, seed=0):
     values = list(values)
     if len(values) < 2:
@@ -122,43 +121,84 @@ def bootstrap_ci(values, n_boot=2000, alpha=0.05, seed=0):
     return sum(values) / n, low, high
 
 
-# paired_ttest
-# Input: a and b, two equal-length lists of measurements, paired so that a[i] and
-# b[i] come from the same seed or the same test case.
-# Output: a dict with the mean difference, the t statistic, the p value, Cohen's
-# d effect size, and whether p is below 0.05.
-# Purpose: the test from the Model Evaluation lecture for deciding whether two
-# algorithms really differ. It works on the differences c_i = a_i - b_i, so
-# pairing by seed removes the variation that both methods share. scipy's
-# ttest_rel is two-tailed, which is what we want: we are asking whether the two
-# differ, not assuming in advance which way.
-def paired_ttest(a, b):
+# the two-sample test for two different methods.
+def welch_ttest(a, b):
     a, b = list(a), list(b)
-    if len(a) != len(b):
-        raise ValueError("paired test needs equal-length, matched samples")
-    diffs = [x - y for x, y in zip(a, b)]
-    mean_diff = sum(diffs) / len(diffs)
-    t_stat, p_value = stats.ttest_rel(a, b)
-    spread = (sum((d - mean_diff) ** 2 for d in diffs) / (len(diffs) - 1)) ** 0.5
+    if len(a) < 2 or len(b) < 2:
+        raise ValueError("each group needs at least two measurements")
+    mean_a, mean_b = sum(a) / len(a), sum(b) / len(b)
+    var_a = sum((x - mean_a) ** 2 for x in a) / (len(a) - 1)
+    var_b = sum((x - mean_b) ** 2 for x in b) / (len(b) - 1)
+    pooled = math.sqrt(((len(a) - 1) * var_a + (len(b) - 1) * var_b)
+                       / (len(a) + len(b) - 2))
+    t_stat, p_value = stats.ttest_ind(a, b, equal_var=False)
     return {
-        "mean_difference": mean_diff,
+        "mean_difference": mean_a - mean_b,
         "t": float(t_stat),
         "p": float(p_value),
-        "cohens_d": mean_diff / spread if spread else float("inf"),
-        "significant_at_05": bool(p_value < 0.05),
+        # Zero spread means both groups are constant. If their means also match
+        # there is no effect at all, so report 0 rather than an infinity that
+        # would sort to the top of any table.
+        "cohens_d": ((mean_a - mean_b) / pooled if pooled
+                     else (0.0 if mean_a == mean_b else float("inf"))),
+        "n_left": len(a),
+        "n_right": len(b),
     }
 
 
-# summarize_group
-# Input: name, what to call the method. seqs, its generated sequences.
-# ref_kmers, the held-out reference frequencies, or None. n_boot and seed,
-# passed to bootstrap_ci.
-# Output: a dict of metric name to (mean, low, high), plus the raw per-sequence
-# values so they can be fed to paired_ttest.
-# Purpose: turns a set of sequences into the row of a results table.
+# corrects for testing many hypotheses at once.
+def holm_bonferroni(results, alpha=0.05):
+    # A test that could not produce a p value is treated as the weakest
+    # possible evidence rather than being allowed to sort to the front.
+    for r in results:
+        if not isinstance(r.get("p"), float) or r["p"] != r["p"]:
+            r["p"] = 1.0
+    order = sorted(range(len(results)), key=lambda i: results[i]["p"])
+    running = 0.0
+    m = len(results)
+    for rank, index in enumerate(order):
+        adjusted = min(1.0, (m - rank) * results[index]["p"])
+        running = max(running, adjusted)
+        results[index]["p_adjusted"] = running
+        results[index]["significant"] = running < alpha
+    return results
+
+
+# k-fold partition, used to keep reference, scored and fitted promoter sets
+# disjoint.
+def kfold_split(items, k=5, seed=0):
+    indices = list(range(len(items)))
+    random.Random(seed).shuffle(indices)
+    return [indices[i::k] for i in range(k)]
+
+
+# the scale a k-mer gap should be read against, since 0.84 means nothing on
+# its own.
+def real_vs_real_floor(promoters, k_folds=5, seed=0, limit=10):
+    folds = kfold_split(promoters, k_folds, seed)
+    gaps = {k: [] for k in KMER_SIZES}
+    for held_out in folds:
+        rest = [promoters[i] for f in folds if f is not held_out for i in f]
+        reference = {k: kmer_freqs(rest, k) for k in KMER_SIZES}
+        for index in held_out[:limit]:
+            for k in KMER_SIZES:
+                gaps[k].append(sequence_kmer_gap(promoters[index], reference[k], k))
+    return gaps
+
+
+# turns a set of sequences into one row of a results table.
 def summarize_group(name, seqs, ref_kmers=None, n_boot=2000, seed=0):
+    if not seqs:
+        return {"method": name, "n": 0, "raw": {}}
     rows = [measure(s, ref_kmers) for s in seqs]
     out = {"method": name, "n": len(seqs), "raw": {}}
+    # One number for the whole group rather than per sequence, so it gets no
+    # interval. A method whose sequences are near-copies of each other scores low
+    # here even when every individual sequence looks fine.
+    # One number for the whole group, so it has no interval of its own. The
+    # table prints the bounds as the mean so the column stays readable.
+    spread = mean_pairwise_difference(seqs)
+    out["diversity"] = (spread, spread, spread)
     for key in rows[0]:
         values = [r[key] for r in rows]
         out["raw"][key] = values
@@ -166,13 +206,9 @@ def summarize_group(name, seqs, ref_kmers=None, n_boot=2000, seed=0):
     return out
 
 
-# format_table
-# Input: groups, a list of dicts from summarize_group. metrics, which keys to show.
-# Output: a printable string.
-# Purpose: prints each method as "mean [low, high]" so every number in the paper
-# carries its uncertainty. Metrics missing from a group are left blank rather
-# than crashing, so a run without the reference k-mers still prints.
-def format_table(groups, metrics=("reward", "folding", "mfe", "chargaff_gc", "kmer4")):
+# prints each method as "mean [low, high]" so every number carries its
+# uncertainty rather than standing alone.
+def format_table(groups, metrics=("reward", "folding", "mfe", "chargaff_gc", "kmer6")):
     width = max(len(g["method"]) for g in groups) + 2
     header = f"{'method':{width}}{'n':>4}" + "".join(f"{m:>26}" for m in metrics)
     lines = [header, "-" * len(header)]
@@ -180,10 +216,96 @@ def format_table(groups, metrics=("reward", "folding", "mfe", "chargaff_gc", "km
         line = f"{g['method']:{width}}{g['n']:>4}"
         for m in metrics:
             if m not in g:
-                line += f"{'':>26}"
+                line += f"{'-':>26}"
                 continue
             mean, low, high = g[m]
-            cell = f"{mean:.3f} [{low:.3f},{high:.3f}]"
+            # A single group-level number has no interval. Printing identical
+            # bounds would imply a precision that was never computed.
+            if low == high == mean or low != low:
+                cell = f"{mean:.3f}"
+            else:
+                cell = f"{mean:.3f} [{low:.3f},{high:.3f}]"
             line += f"{cell:>26}"
         lines.append(line)
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Reference-based reward validation
+#
+# A separate question from how the model performs. Here we ask whether the
+# reward agrees with an outside source about which sequences are good, using
+# the bc25mer barcode set: 240,000 sequences designed to be biologically inert.
+# The reward never saw them.
+# ---------------------------------------------------------------------------
+
+
+# the neutral reference set, designed to be biologically inert.
+def load_barcodes(path, limit):
+    seqs = []
+    with open(path) as handle:
+        for line in handle:
+            line = line.strip()
+            if line and not line.startswith(">"):
+                seqs.append(line.upper())
+                if len(seqs) >= limit:
+                    break
+    return seqs
+
+
+# puts long sequences on the same footing as the 25 bp barcodes, since the
+# reward terms behave differently at different lengths.
+def windows(seqs, size, per_seq, rng):
+    out = []
+    for seq in seqs:
+        if len(seq) < size:
+            continue
+        for _ in range(per_seq):
+            start = rng.randrange(len(seq) - size + 1)
+            out.append(seq[start:start + size])
+    return out
+
+
+# one score per term per sequence, so a reference becomes a distribution
+# rather than a single example.
+def term_scores(seqs):
+    scored = {name: [] for name in TERM_NAMES}
+    for seq in seqs:
+        for name, value in zip(TERM_NAMES, terms(seq)):
+            scored[name].append(value)
+    return scored
+
+
+# a term scoring 1.0 for almost everything at this length carries no
+# information, so agreement on it is not evidence.
+def saturation(values):
+    if not values:
+        return 0.0
+    return sum(1 for v in values if v >= 0.9999) / len(values)
+
+
+# scores every group on all six terms against the neutral reference, skipping
+# terms saturated for both.
+def validate_reward(groups, reference):
+    scored = {name: term_scores(seqs) for name, seqs in groups.items()}
+    rows = []
+    # A term that is constant for one group, such as a symmetry score pinned at
+    # zero, makes scipy warn about precision loss. The statistic is still the
+    # right one; the warning is about the arithmetic, not the comparison.
+    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    for name in groups:
+        if name == reference:
+            continue
+        for term in TERM_NAMES:
+            a, b = scored[name][term], scored[reference][term]
+            if saturation(a) > 0.95 and saturation(b) > 0.95:
+                continue
+            welch = welch_ttest(a, b)
+            ks_stat, ks_p = stats.ks_2samp(a, b)
+            rows.append({
+                "group": name, "term": term,
+                "mean_difference": welch["mean_difference"],
+                "cohens_d": welch["cohens_d"], "p_welch": welch["p"],
+                "ks_statistic": float(ks_stat), "p_ks": float(ks_p),
+            })
+    return scored, rows
