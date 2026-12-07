@@ -17,9 +17,10 @@ import pandas as pd
 import torch
 from trl import GRPOConfig, GRPOTrainer
 
-from src.utils.config import ARTIFACTS_DIR, DATA_DIR, FASTA_NAME, OUTPUTS_DIR, TOTAL_LEN
+from src.utils.config import ARTIFACTS_DIR, DATA_DIR, FASTA_NAME, OUTPUTS_DIR_METRIC,OUTPUTS_DIR_PLOT, TOTAL_LEN
 from src.utils.helper_functions import build_prompt_dataset, mask_to_nucleotides
 from src.model.model import build_training_model
+from src.utils.generate_plots import generate_plots
 from src.utils.reward_func import REWARD_FUNCS
 
 
@@ -52,7 +53,7 @@ def parse_args():
 def main():
     args = parse_args()
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUTS_DIR_METRIC.mkdir(parents=True, exist_ok=True)
 
     model, tokenizer = build_training_model()
 
@@ -68,7 +69,7 @@ def main():
           f"{sorted({TOTAL_LEN - k for k in set(seed_nt)})}")
 
     training_args = GRPOConfig(
-        output_dir=str(OUTPUTS_DIR / f"{args.name}_trainer"),
+        # output_dir=str(OUTPUTS_DIR_METRIC / f"{args.name}_trainer"),
         learning_rate=args.lr,
         num_train_epochs=args.epochs,
         per_device_train_batch_size=args.num_generations,
@@ -106,7 +107,7 @@ def main():
 
     weights_path = ARTIFACTS_DIR / f"{args.name}.pt"
     tokenizer_path = ARTIFACTS_DIR / f"{args.name}_tokenizer"
-    metrics_path = OUTPUTS_DIR / f"{args.name}_metrics.csv"
+    metrics_path = OUTPUTS_DIR_METRIC / f"{args.name}_metrics.csv"
 
     torch.save(model.state_dict(), weights_path)
     tokenizer.save_pretrained(tokenizer_path)
@@ -119,6 +120,9 @@ def main():
     print(f"\nweights   -> {weights_path}")
     print(f"tokenizer -> {tokenizer_path}")
     print(f"metrics   -> {metrics_path}")
+
+    if not args.no_plots:
+        generate_plots(df, OUTPUTS_DIR_PLOT, args.name)
 
     cols = [c for c in df.columns if c.startswith("rewards/") and c.endswith("/mean")]
     if cols and len(df):
