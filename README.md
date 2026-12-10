@@ -129,7 +129,7 @@ chance-level sequence scores ~1.0 on the constraint terms and ~0.37 on folding.
 
 ## Results
 
-100 generated sequences against four comparison groups:
+1000 generated sequences against four comparison groups:
 
 | group | folding | composition | pattern | total |
 |---|---|---|---|---|
