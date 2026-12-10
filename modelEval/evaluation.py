@@ -5,18 +5,19 @@ import random
 import sys
 from collections import Counter
 
-# Puts src/utils on the import path so this file can be run from any folder,
-# including VS Code's Run button. __file__ is this script's own path, so unlike
-# "..", it does not depend on where python was launched from. reward1 imports
-# folding directly, so that one directory is all that is needed.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.append(os.path.join(ROOT, "src", "utils"))
+sys.path.insert(0, ROOT)
 
 from scipy import stats
 
 from baselines import mean_pairwise_difference
-from folding import fold_dna
-from reward1 import grouped_terms, terms, total_additive, total_multiplicative
+from src.utils.folding import fold_dna
+from src.utils.reward1 import (
+    grouped_terms,
+    terms,
+    total_additive,
+    total_multiplicative
+)
 
 KMER_SIZES = (6,)
 TERM_NAMES = ("folding", "complexity", "composition", "repeat", "symmetry", "kmer")

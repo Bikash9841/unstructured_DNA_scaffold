@@ -6,7 +6,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.append(os.path.join(ROOT, "src", "utils"))
+sys.path.insert(0, ROOT)
 
 import pandas as pd
 import RNA

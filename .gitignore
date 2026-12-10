@@ -5,3 +5,4 @@ __pycache__/
 reward_evaluation.csv
 /grpo_positive
 .vscode
+/artifacts

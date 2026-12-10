@@ -8,3 +8,4 @@ ViennaRNA==2.7.2
 pytest>=8
 pandas
 pyarrow
+scipy

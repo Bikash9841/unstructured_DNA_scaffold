@@ -8,9 +8,9 @@ from collections import Counter
 # folder, including VS Code's Run button. __file__ is this script's own path, so
 # unlike "..", it does not depend on where python was launched from.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.append(os.path.join(ROOT, "src", "utils"))
+sys.path.insert(0, ROOT)
 
-from reward1 import total_multiplicative
+from src.utils.reward1 import total_multiplicative
 
 BASES = "ACGT"
 

@@ -8,7 +8,7 @@ sys.path.append(os.path.dirname(HERE))
 import pandas as pd
 
 DEFAULT_CSV = os.path.join(os.path.dirname(HERE), "outputs", "metrics",
-                           "hyenadna_grpo_metrics.csv")
+                           "hyenadna_grpo_metrics_200step.csv")
 PLATEAU_FRACTION = 0.5
 WEIGHTS = (2.0, 1.0, 1.0)   # reward_weights in the training notebook
 

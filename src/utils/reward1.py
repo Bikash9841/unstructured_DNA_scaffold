@@ -2,7 +2,7 @@ import math
 import itertools
 from collections import Counter
 
-from folding import fold_dna
+from src.utils.folding import fold_dna
 
 
 # Reference points for "folds like ordinary DNA", used to turn the raw folding
