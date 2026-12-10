@@ -121,7 +121,7 @@ def compare_folds(entries, figsize=(14, 3.4)):
 # bases enclosed by a pair are pushed onto a circle (loop).
 # ---------------------------------------------------------------------------
 
-from layout_fold import layout as _layout
+from src.utils.layout_fold import layout as _layout
 
 
 def plot_structure(seq, structure, mfe=None, ax=None, title=None,
