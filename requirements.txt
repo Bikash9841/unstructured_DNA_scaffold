@@ -12,3 +12,4 @@ pytest>=8
 pandas
 pyarrow
 scipy
+matplotlib
