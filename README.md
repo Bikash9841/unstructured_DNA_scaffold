@@ -39,6 +39,19 @@ python3 -m src.model.inference --prompt TATGAGGACGAATCTCCCGCTTATA
 
 Prints each sequence with its reward breakdown; `--out` writes FASTA.
 
+**Extended evaluation**
+
+```bash
+python3 modelEval/run_evaluation.py --n 50
+```
+
+Runs matched-length reward validation, comparative model evaluation against
+simulated annealing and other reference populations, and supplementary
+sequence metrics. Pre-generated sequences are included, so model inference
+or retraining is not required.
+
+Writes evaluation results to `modelEval/results/`.
+
 **Notebooks**
 
 - `tests/notebooks/GRPO_finetune.ipynb` — the complete training walkthrough.
@@ -64,6 +77,14 @@ dna_scaffold/
 │       ├── generate_plots.py training-curve figures
 │       └── evaluate_reward.py
 ├── eval/evaluations.ipynb    base vs tuned vs barcodes vs promoters vs random
+├── modelEval/
+│   ├── baselines.py          random DNA and simulated annealing
+│   ├── evaluation.py         evaluation metrics and statistical tests
+│   ├── generate_samples.py   generates base and fine-tuned model sequences
+│   ├── run_evaluation.py     extended evaluation entry point
+│   ├── training_metrics.py   earlier training log analysis
+│   ├── generated/            saved base and fine-tuned model sequences
+│   └── results/              evaluation results and statistical comparisons
 ├── tests/                    unit tests + the training walkthrough notebook
 ├── data/                     orthogonal 25-mer barcode FASTA
 ├── artifacts/                trained weights and tokenizers
@@ -131,6 +152,129 @@ folding 0.944 — bought by making the strand 71% pyrimidine, so almost no base 
 a pairing partner left. GC content stayed in band throughout and did not catch
 it; the strand-parity term did. Equal weights resolved it: parity went from 0.644
 to 1.000 for 0.085 of folding. Both runs are kept in `artifacts/` as an ablation.
+
+---
+
+## Extended model evaluation
+
+The `modelEval/` directory evaluates the earlier folding-weighted checkpoint
+with reward weights `(2, 1, 1)`, separately from the equal-weight evaluation
+in `eval/evaluations.ipynb`.
+
+The evaluation is divided into three stages:
+
+1. **Reward validation** — compares the six reward terms across designed
+   barcodes, random DNA, human promoters, base HyenaDNA and tuned HyenaDNA.
+   All populations are evaluated at 25 nt to control for sequence length.
+2. **Model comparison** — compares 50 sequences per method at 300 nt, including
+   simulated annealing as a classical optimization baseline.
+3. **Supplementary metrics** — measures 6-mer Jensen–Shannon divergence,
+   complementary nucleotide balance and sequence diversity to examine
+   trade-offs beyond the training objective.
+
+**Reward validation.** One random 25 nt window is extracted from each longer
+sequence to match the length of the designed barcodes. We use 500 sequences
+per reference population and 50 per HyenaDNA model.
+
+| group | folding | 95% CI |
+|---|---|---|
+| barcodes | 0.733 | [0.715, 0.751] |
+| random DNA | 0.712 | [0.691, 0.733] |
+| human promoters | 0.628 | [0.606, 0.651] |
+| base HyenaDNA | 0.748 | [0.679, 0.815] |
+| **tuned (2, 1, 1)** | **0.932** | [0.894, 0.967] |
+
+Barcodes score higher than promoters on the folding reward, although their
+difference from random DNA is not statistically significant. The 5-mer
+repetition term saturates near 1.0 across populations at this length,
+showing that some reward terms are length-dependent.
+
+**Simulated annealing.** Inspired by R2oDNA Designer, the baseline starts
+from random DNA and proposes single-nucleotide substitutions with a budget
+of 500 reward evaluations per sequence. Annealing optimizes the product of
+the six reward terms, while GRPO optimizes the weighted sum of the three
+reward groups.
+
+**Comparative results.** 50 sequences per method at 300 nt:
+
+| group | additive | multiplicative | folding | 6-mer divergence | G/C balance | diversity |
+|---|---|---|---|---|---|---|
+| **tuned (2, 1, 1)** | **3.455** | 0.482 | **0.930** | 0.884 | 0.394 | 0.673 |
+| annealing | 3.293 | **0.646** | 0.647 | 0.840 | 0.816 | 0.748 |
+| random DNA | 2.636 | 0.328 | 0.355 | 0.830 | 0.896 | 0.750 |
+| base HyenaDNA | 2.260 | 0.205 | 0.427 | 0.829 | 0.767 | 0.740 |
+| human promoters | 2.029 | 0.147 | 0.298 | 0.761 | 0.797 | 0.738 |
+
+The tuned model achieves a higher folding reward and additive reward than
+simulated annealing, while annealing performs better on its multiplicative
+objective. Since the methods optimize different reward aggregations, the
+comparison describes their performance under the evaluated configurations.
+
+Mean predicted MFE improves from -25.20 to -1.31 kcal/mol after fine-tuning.
+However, G/C balance decreases from 0.767 to 0.394, diversity decreases from
+0.740 to 0.673, and 6-mer divergence from the promoter reference increases.
+
+These results highlight the trade-off between reducing predicted secondary
+structure and preserving other sequence properties when folding is weighted
+more heavily.
+
+**Statistical evaluation.** We use bootstrap 95% confidence intervals,
+Kolmogorov–Smirnov tests for reward validation, and Welch's t-tests for
+comparative model evaluation, with Holm–Bonferroni correction for multiple
+comparisons. All seven predeclared comparisons in the 300 nt evaluation
+remain significant after correction.
+
+### Running the extended evaluation
+
+```bash
+python3 modelEval/run_evaluation.py --n 50 --validation-n 500
+
+# smaller test run
+python3 modelEval/run_evaluation.py --n 5 --validation-n 50
+
+# skip the matched-length reward validation
+python3 modelEval/run_evaluation.py --n 50 --skip-validation
+```
+
+The evaluation uses the saved sequences in `modelEval/generated/` and does
+not require a GPU. Running it again overwrites the result CSVs, so preserve
+the original results before running smaller test configurations.
+
+**Generate evaluation samples (optional)**
+
+```bash
+python3 modelEval/generate_samples.py --n 50 --out new_untrained
+python3 modelEval/generate_samples.py --trained --n 50 --out new_trained
+```
+
+The `--trained` flag loads `artifacts/hyenadna_vienna_tuned.pt`.
+Use `--state-dict` to specify a different checkpoint.
+
+The `--out` flag allows new samples to be generated without overwriting the
+original evaluation sequences. By default, `run_evaluation.py` reads
+`hyenadna_untrained.txt` and `hyenadna_trained.txt` from `modelEval/generated/`.
+
+**Training metrics**
+
+```bash
+python3 modelEval/training_metrics.py
+```
+
+Summarizes the earlier 200-step training log, including reward progression,
+policy entropy, KL divergence and within-group reward variation.
+Use `--csv` to specify another compatible training log.
+
+**Evaluation outputs**
+
+| file | contents |
+|---|---|
+| `comparison.csv` | model comparison and supplementary sequence metrics |
+| `reward_validation.csv` | reward validation tests and adjusted p-values |
+| `reward_validation_scores.csv` | individual reward scores at 25 nt |
+| `tests_300bp.csv` | Welch's t-tests, effect sizes and adjusted p-values |
+
+All four files are stored in `modelEval/results/` and support the extended
+evaluation results presented in Section 4.2 of the project report.
 
 ---
 
