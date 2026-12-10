@@ -81,7 +81,7 @@ def load_tuned_model(weights=None, tokenizer_dir=None,
                      base=BASE_CHECKPOINT, device=None):
     """Rebuild the architecture from the base checkpoint, load the tuned weights
     into it, apply the logit mask. Returns (model, tokenizer)."""
-    weights = weights or (ARTIFACTS_DIR / "hyenadna_vienna_equal_reward_tuned.pt")
+    weights = weights or (ARTIFACTS_DIR / "hyenadna_vienna_equal_reward_weights_tuned.pt")
     tokenizer_dir = tokenizer_dir or (ARTIFACTS_DIR / "hyenadna_vienna_tokenizer")
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
 
