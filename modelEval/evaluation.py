@@ -1,3 +1,4 @@
+
 import math
 import os
 import warnings
@@ -60,14 +61,15 @@ def sequence_kmer_gap(seq, ref_freqs, k):
 
 # one place that defines what gets measured, so every method is scored
 # identically.
-def measure(seq, ref_kmers=None):
+# UPDATED: accepts checkpoint-specific reward weights.
+def measure(seq, ref_kmers=None, weights=(2, 1, 1)):
     folding, complexity, composition, repeat, symmetry, kmer = terms(seq)
     _, composition_group_score, pattern_group_score = grouped_terms(seq)
     at_balance, gc_balance = chargaff_balance(seq)
     _, mfe = fold_dna(seq)
     row = {
         "reward": total_multiplicative(seq),
-        "reward_trained": total_additive(seq),
+        "reward_trained": total_additive(seq, w=weights),
         "folding": folding,
         "complexity": complexity,
         "composition": composition,
@@ -156,10 +158,12 @@ def kfold_split(items, k=5, seed=0):
 
 
 # turns a set of sequences into one row of a results table.
-def summarize_group(name, seqs, ref_kmers=None, n_boot=2000, seed=0):
+# UPDATED: passes checkpoint-specific weights to measure().
+def summarize_group(name, seqs, ref_kmers=None, n_boot=2000,
+                    seed=0, weights=(2, 1, 1)):
     if not seqs:
         return {"method": name, "n": 0, "raw": {}}
-    rows = [measure(s, ref_kmers) for s in seqs]
+    rows = [measure(s, ref_kmers, weights=weights) for s in seqs]
     out = {"method": name, "n": len(seqs), "raw": {}}
     # One number for the whole group rather than per sequence, so it gets no
     # interval. A method whose sequences are near-copies of each other scores low
@@ -205,7 +209,6 @@ def format_table(groups, metrics=("reward", "folding", "mfe", "chargaff_gc", "km
 # A separate question from how the model performs. Here we ask whether the
 # reward agrees with an outside source about which sequences are good, using
 # the bc25mer barcode set: 240,000 sequences designed to be biologically inert.
-# The reward never saw them.
 # ---------------------------------------------------------------------------
 
 

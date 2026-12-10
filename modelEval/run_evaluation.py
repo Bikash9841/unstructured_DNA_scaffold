@@ -1,3 +1,4 @@
+
 import argparse
 import os
 import random
@@ -44,11 +45,11 @@ NEUTRAL = "bc25mer"
 TEST_FAMILY = [
     (TRAINED, UNTRAINED, "folding", "training raised the folding term"),
     (TRAINED, UNTRAINED, "reward_trained", "training raised its own objective"),
-    (TRAINED, UNTRAINED, "kmer6", "what training cost in realism"),
-    (TRAINED, UNTRAINED, "chargaff_gc", "training unbalanced the bases"),
+    (TRAINED, UNTRAINED, "kmer6", "change in promoter-reference divergence"),
+    (TRAINED, UNTRAINED, "chargaff_gc", "change in G/C balance"),
     (TRAINED, ANNEALING, "folding", "folding vs classical search"),
     (TRAINED, ANNEALING, "reward_trained", "our objective vs classical search"),
-    (TRAINED, ANNEALING, "kmer6", "realism vs classical search"),
+    (TRAINED, ANNEALING, "kmer6", "promoter-reference divergence vs classical search"),
 ]
 
 
@@ -78,7 +79,9 @@ def promoter_folds():
 
 
 # assembles every method at one length.
-def build_groups(length, n_runs, promoters, folds):
+# UPDATED: selects trained sequences from the requested checkpoint.
+def build_groups(length, n_runs, promoters, folds,
+                 trained_stem="hyenadna_trained_211"):
     reference = [promoters[i] for i in folds[0]]
     scored_pool = [promoters[i] for i in folds[1]]
     ref_kmers = {k: kmer_freqs(reference, k) for k in KMER_SIZES}
@@ -91,8 +94,6 @@ def build_groups(length, n_runs, promoters, folds):
                          for s in range(n_runs)]
     timings[ANNEALING] = (time.time() - start) / n_runs
 
-
-
     groups[RANDOM] = [random_sequence(length, rng) for _ in range(n_runs)]
     timings[RANDOM] = 0.0
 
@@ -102,7 +103,7 @@ def build_groups(length, n_runs, promoters, folds):
         timings[REAL] = 0.0
 
     for stem, label in [("hyenadna_untrained", UNTRAINED),
-                        ("hyenadna_trained", TRAINED)]:
+                        (trained_stem, TRAINED)]:
         seqs = load_generated(stem, length, trim_to=length)
         if seqs:
             groups[label] = seqs[:n_runs]
@@ -133,7 +134,9 @@ def run_test_family(by_name):
 
 # asks whether the reward agrees with the bc25mer reference about which
 # sequences are neutral.
-def stage_reward_validation(n, per_seq, promoters, seed=0):
+# UPDATED: uses sequences from the selected checkpoint.
+def stage_reward_validation(n, per_seq, promoters, seed=0,
+                            trained_stem="hyenadna_trained_211"):
     if not os.path.exists(FASTA):
         print("  bc25mer FASTA not found, stage skipped\n")
         return
@@ -151,7 +154,7 @@ def stage_reward_validation(n, per_seq, promoters, seed=0):
     }
     sources = {NEUTRAL: n, RANDOM: n, REAL: n // per_seq + 1}
     for stem, label in [("hyenadna_untrained", UNTRAINED),
-                        ("hyenadna_trained", TRAINED)]:
+                        (trained_stem, TRAINED)]:
         seqs = load_generated(stem, VALIDATION_WINDOW * 2)
         if seqs:
             groups[label] = windows(seqs, VALIDATION_WINDOW, per_seq, rng)[:n]
@@ -199,6 +202,9 @@ def stage_reward_validation(n, per_seq, promoters, seed=0):
 
 
 def main():
+    # UPDATED: results directory is selected using the reward weights.
+    global RESULTS_DIR
+
     parser = argparse.ArgumentParser(
         description="Evaluate the reward, the trained model, and its output.")
     parser.add_argument("--length", type=int, default=PRIMARY_LENGTH)
@@ -209,7 +215,67 @@ def main():
                              "1 keeps them independent; higher values inflate the "
                              "sample without adding information")
     parser.add_argument("--skip-validation", action="store_true")
+
+    # supports both folding-weighted and equal-weight checkpoints.
+    parser.add_argument(
+        "--weights",
+        type=int,
+        nargs=3,
+        default=[2, 1, 1],
+        metavar=("FOLDING", "COMPOSITION", "PATTERN"),
+        help="Reward weights used by the evaluated checkpoint."
+    )
+
+    # optional separate directory for smoke tests or repeated runs.
+    parser.add_argument(
+        "--results-dir",
+        default=None,
+        help="Optional output directory for this evaluation."
+    )
+
     args = parser.parse_args()
+
+    if args.n < 2:
+        parser.error("--n must be at least 2.")
+
+    if args.length < 1:
+        parser.error("--length must be positive.")
+
+    if args.validation_n < 2 or args.windows_per_seq < 1:
+        parser.error("Invalid reward validation sample settings.")
+
+    # match the selected weights to the generated sequence file.
+    weights = tuple(args.weights)
+
+    if weights not in ((2, 1, 1), (1, 1, 1)):
+        parser.error("Supported reward weights are (2,1,1) and (1,1,1).")
+
+    weight_tag = "".join(str(w) for w in weights)
+    trained_stem = f"hyenadna_trained_{weight_tag}"
+
+    # keep the two sets of results separate.
+    RESULTS_DIR = (
+        os.path.abspath(args.results_dir)
+        if args.results_dir
+        else os.path.join(HERE, "results", f"weights_{weight_tag}")
+    )
+
+    # check inputs before running expensive annealing evaluations.
+    for stem in ("hyenadna_untrained", trained_stem):
+        seqs = load_generated(stem, args.length)
+
+        if len(seqs) < args.n:
+            parser.error(
+                f"{stem}.txt contains {len(seqs)} usable sequences; "
+                f"{args.n} required."
+            )
+
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+
+    print(f"Reward weights: {weights}")
+    print(f"Maximum additive reward: {sum(weights)}")
+    print(f"Trained sequences: {trained_stem}.txt")
+    print(f"Results directory: {RESULTS_DIR}\n")
 
     promoters, folds = promoter_folds()
     rows = []
@@ -219,23 +285,45 @@ def main():
         print(f"{bar}\nSTAGE 1  REWARD VALIDATION   "
               f"reference: bc25mer | length: {VALIDATION_WINDOW} bp | "
               f"{args.windows_per_seq} window(s) per sequence\n{bar}")
-        stage_reward_validation(args.validation_n, args.windows_per_seq, promoters)
+
+        # UPDATED: select the correct trained checkpoint population.
+        stage_reward_validation(
+            args.validation_n,
+            args.windows_per_seq,
+            promoters,
+            trained_stem=trained_stem
+        )
 
     for length in [args.length]:
         print(f"{bar}\nSTAGE 2  MODEL COMPARISON   "
               f"length: {length} bp | n={args.n} | {N_EVALS} evals per search\n{bar}")
 
+        # UPDATED: select trained sequences by checkpoint.
         groups_raw, timings, ref_kmers, notes = build_groups(
-            length, args.n, promoters, folds)
+            length, args.n, promoters, folds,
+            trained_stem=trained_stem
+        )
         for note in notes:
             print(f"  {note}")
-        groups = [summarize_group(name, seqs, ref_kmers)
-                  for name, seqs in groups_raw.items()]
+
+        # UPDATED: score every population using the same selected weights.
+        groups = [
+            summarize_group(name, seqs, ref_kmers, weights=weights)
+            for name, seqs in groups_raw.items()
+        ]
         by_name = {g["method"]: g for g in groups}
 
         print()
         print(format_table(groups, metrics=("reward_trained", "folding", "mfe",
                                             "kmer6", "diversity")))
+
+        # report the three aggregated reward groups.
+        print()
+        print(format_table(
+            groups,
+            metrics=("folding", "composition_group", "pattern_group")
+        ))
+
         print()
         print(format_table(groups, metrics=("reward", "complexity", "composition",
                                             "repeat", "symmetry")))
@@ -270,14 +358,21 @@ def main():
                             and g["method"].startswith("HyenaDNA"))
             row = {"length": length, "method": g["method"], "n": g["n"],
                    "sec_per_seq": timings[g["method"]] if measured else None}
+
+            # record the reward configuration in the comparison CSV.
+            row["weight_folding"] = weights[0]
+            row["weight_composition"] = weights[1]
+            row["weight_pattern"] = weights[2]
+
+            # UPDATED: include aggregated composition and pattern scores.
             for metric in ("reward", "reward_trained", "diversity", "folding",
+                           "composition_group", "pattern_group",
                            "complexity", "composition", "repeat", "symmetry",
                            "mfe", "chargaff_at", "chargaff_gc", "kmer6"):
                 if metric in g:
                     row[metric] = g[metric][0]
             rows.append(row)
         print()
-
 
     pd.DataFrame(rows).to_csv(os.path.join(RESULTS_DIR, "comparison.csv"),
                               index=False)

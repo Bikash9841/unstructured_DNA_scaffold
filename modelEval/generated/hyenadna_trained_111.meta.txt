@@ -1,0 +1,7 @@
+checkpoint: LongSafari/hyenadna-medium-160k-seqlen-hf
+length: 300
+n: 50
+prompt: de novo
+seed: 0
+state_dict: artifacts/hyenadna_vienna_equal_reward_weights_tuned.pt
+temperature: 1.0

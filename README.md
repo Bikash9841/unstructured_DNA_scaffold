@@ -42,7 +42,7 @@ Prints each sequence with its reward breakdown; `--out` writes FASTA.
 **Extended evaluation**
 
 ```bash
-python3 modelEval/run_evaluation.py --n 50
+python3 modelEval/run_evaluation.py --n 50 --weights 1 1 1
 ```
 
 Runs matched-length reward validation, comparative model evaluation against
@@ -50,7 +50,9 @@ simulated annealing and other reference populations, and supplementary
 sequence metrics. Pre-generated sequences are included, so model inference
 or retraining is not required.
 
-Writes evaluation results to `modelEval/results/`.
+Writes evaluation results to `modelEval/results/weights_111/`. Use
+`--weights 2 1 1` to evaluate the earlier folding-weighted checkpoint and
+write results to `modelEval/results/weights_211/`.
 
 **Notebooks**
 
@@ -84,7 +86,13 @@ dna_scaffold/
 │   ├── run_evaluation.py     extended evaluation entry point
 │   ├── training_metrics.py   earlier training log analysis
 │   ├── generated/            saved base and fine-tuned model sequences
+│   │   ├── hyenadna_untrained.txt
+│   │   ├── hyenadna_trained_211.txt
+│   │   ├── hyenadna_trained_111.txt
+│   │   └── hyenadna_trained_111.meta.txt
 │   └── results/              evaluation results and statistical comparisons
+│       ├── weights_211/      earlier folding-weighted checkpoint
+│       └── weights_111/      main equal-weight checkpoint
 ├── tests/                    unit tests + the training walkthrough notebook
 ├── data/                     orthogonal 25-mer barcode FASTA
 ├── artifacts/                trained weights and tokenizers
@@ -157,9 +165,11 @@ to 1.000 for 0.085 of folding. Both runs are kept in `artifacts/` as an ablation
 
 ## Extended model evaluation
 
-The `modelEval/` directory evaluates the earlier folding-weighted checkpoint
-with reward weights `(2, 1, 1)`, separately from the equal-weight evaluation
-in `eval/evaluations.ipynb`.
+The `modelEval/` directory evaluates both the earlier folding-weighted checkpoint
+with reward weights `(2, 1, 1)` and the main equal-weight checkpoint with
+reward weights `(1, 1, 1)`, extending the evaluation in `eval/evaluations.ipynb`.
+The same evaluation protocol is used for both checkpoints, with separate
+saved sequences and result directories.
 
 The evaluation is divided into three stages:
 
@@ -183,11 +193,14 @@ per reference population and 50 per HyenaDNA model.
 | human promoters | 0.628 | [0.606, 0.651] |
 | base HyenaDNA | 0.748 | [0.679, 0.815] |
 | **tuned (2, 1, 1)** | **0.932** | [0.894, 0.967] |
+| **tuned (1, 1, 1)** | **0.949** | [0.911, 0.980] |
 
 Barcodes score higher than promoters on the folding reward, although their
 difference from random DNA is not statistically significant. The 5-mer
 repetition term saturates near 1.0 across populations at this length,
-showing that some reward terms are length-dependent.
+showing that some reward terms are length-dependent. The equal-weight model
+also receives a mean complexity reward of 0.549 at 25 nt, reinforcing the
+need for length-specific calibration.
 
 **Simulated annealing.** Inspired by R2oDNA Designer, the baseline starts
 from random DNA and proposes single-nucleotide substitutions with a budget
@@ -195,7 +208,8 @@ of 500 reward evaluations per sequence. Annealing optimizes the product of
 the six reward terms, while GRPO optimizes the weighted sum of the three
 reward groups.
 
-**Comparative results.** 50 sequences per method at 300 nt:
+**Comparative results — folding-weighted checkpoint (2, 1, 1).**
+50 sequences per method at 300 nt, with a maximum additive reward of 4:
 
 | group | additive | multiplicative | folding | 6-mer divergence | G/C balance | diversity |
 |---|---|---|---|---|---|---|
@@ -218,41 +232,85 @@ These results highlight the trade-off between reducing predicted secondary
 structure and preserving other sequence properties when folding is weighted
 more heavily.
 
+**Comparative results — equal-weight checkpoint (1, 1, 1).**
+50 sequences per method at 300 nt, with a maximum additive reward of 3:
+
+| group | folding | composition | pattern | additive | multiplicative |
+|---|---|---|---|---|---|
+| **tuned (1, 1, 1)** | **0.888** | 0.993 | 0.940 | **2.822** | **0.829** |
+| annealing | 0.647 | 0.999 | 1.000 | 2.646 | 0.646 |
+| random DNA | 0.355 | 0.999 | 0.927 | 2.281 | 0.328 |
+| base HyenaDNA | 0.427 | 0.779 | 0.627 | 1.833 | 0.205 |
+| human promoters | 0.298 | 0.730 | 0.703 | 1.731 | 0.147 |
+
+The equal-weight model achieves higher folding, additive and multiplicative
+rewards than simulated annealing under the evaluated configurations, while
+composition and pattern scores remain close to those achieved by annealing.
+Composition and pattern here refer to the aggregated reward groups, not the
+individual GC-content or homopolymer terms.
+
+Compared with the earlier folding-weighted checkpoint, the equal-weight
+model achieves improved G/C balance (0.394 to 0.818), diversity (0.673 to
+0.726), and multiplicative reward (0.482 to 0.829), with a slightly lower
+folding reward (0.930 to 0.888). Mean predicted MFE is -2.60 kcal/mol,
+compared with -25.20 for the base model and -12.90 for annealing.
+The mean 6-mer divergence from the promoter reference is 0.865, compared
+with 0.884 for the earlier checkpoint. Diversity remains below the base
+model (0.740).
+
+The additive rewards for the two checkpoints have different weightings and
+maximum values and should not be directly compared. The comparison with
+annealing uses different optimization objectives and does not establish
+general superiority over classical optimization.
+
 **Statistical evaluation.** We use bootstrap 95% confidence intervals,
 Kolmogorov–Smirnov tests for reward validation, and Welch's t-tests for
 comparative model evaluation, with Holm–Bonferroni correction for multiple
 comparisons. All seven predeclared comparisons in the 300 nt evaluation
-remain significant after correction.
+remain significant after correction for both checkpoints.
 
 ### Running the extended evaluation
 
 ```bash
-python3 modelEval/run_evaluation.py --n 50 --validation-n 500
+# main equal-weight checkpoint
+python3 modelEval/run_evaluation.py --n 50 --weights 1 1 1 --validation-n 500
 
-# smaller test run
-python3 modelEval/run_evaluation.py --n 5 --validation-n 50
+# earlier folding-weighted checkpoint
+python3 modelEval/run_evaluation.py --n 50 --weights 2 1 1 --validation-n 500
+
+# smaller test run in a separate output directory
+python3 modelEval/run_evaluation.py --n 5 --weights 1 1 1 --skip-validation --results-dir modelEval/results/smoke_111
 
 # skip the matched-length reward validation
-python3 modelEval/run_evaluation.py --n 50 --skip-validation
+python3 modelEval/run_evaluation.py --n 50 --weights 1 1 1 --skip-validation
 ```
 
 The evaluation uses the saved sequences in `modelEval/generated/` and does
-not require a GPU. Running it again overwrites the result CSVs, so preserve
-the original results before running smaller test configurations.
+not require a GPU. `--weights` selects both the trained sequence file and
+additive scoring weights. The default is `(2, 1, 1)` to preserve the original
+evaluation configuration. Results are written to the corresponding
+`weights_211/` or `weights_111/` directory under `modelEval/results/`.
+Running the same configuration again overwrites its result CSVs; use
+`--results-dir` to keep test runs or repeated evaluations separate.
 
 **Generate evaluation samples (optional)**
 
 ```bash
 python3 modelEval/generate_samples.py --n 50 --out new_untrained
-python3 modelEval/generate_samples.py --trained --n 50 --out new_trained
+python3 modelEval/generate_samples.py --trained --n 50 --out new_trained_211
+python3 modelEval/generate_samples.py --state-dict artifacts/hyenadna_vienna_equal_reward_weights_tuned.pt --n 50 --out new_trained_111
 ```
 
 The `--trained` flag loads `artifacts/hyenadna_vienna_tuned.pt`.
 Use `--state-dict` to specify a different checkpoint.
 
 The `--out` flag allows new samples to be generated without overwriting the
-original evaluation sequences. By default, `run_evaluation.py` reads
-`hyenadna_untrained.txt` and `hyenadna_trained.txt` from `modelEval/generated/`.
+original evaluation sequences. `run_evaluation.py` reads
+`hyenadna_untrained.txt` and either `hyenadna_trained_211.txt` or
+`hyenadna_trained_111.txt` from `modelEval/generated/`, depending on the
+selected weights. To evaluate newly generated samples, preserve the original
+files and use the corresponding filenames above. Generation also writes a
+`.meta.txt` file recording the checkpoint and sampling settings.
 
 **Training metrics**
 
@@ -273,8 +331,12 @@ Use `--csv` to specify another compatible training log.
 | `reward_validation_scores.csv` | individual reward scores at 25 nt |
 | `tests_300bp.csv` | Welch's t-tests, effect sizes and adjusted p-values |
 
-All four files are stored in `modelEval/results/` and support the extended
-evaluation results presented in Section 4.2 of the project report.
+All four files are stored under `modelEval/results/weights_211/` for the
+original evaluation presented in Section 4.2 of the project report and under
+`modelEval/results/weights_111/` for the additional equal-weight evaluation.
+The original results are preserved unchanged. Newly generated `comparison.csv`
+files also include the selected reward weights and the aggregated
+`composition_group` and `pattern_group` scores.
 
 ---
 
