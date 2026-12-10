@@ -186,3 +186,23 @@ def compare_structures(entries, figsize=(6.5, 6.5)):
         plot_structure(seq, structure, mfe, ax=ax, title=label)
     plt.tight_layout()
     return fig
+
+
+def plot_structure_auto(seq, structure, mfe=None, title=None,
+                        width=14, max_h=9.0, min_h=1.8, **kw):
+    """plot_structure in its own figure, sized from the data.
+
+    A compact folded blob and a nearly straight 300-mer have wildly different
+    shapes; putting them in equal-height subplots squashes one of them. This
+    gives each its own correctly-proportioned figure. Returns (fig, ax).
+    """
+    xs, ys, _ = _layout(structure)
+    span_x = max(max(xs) - min(xs), 1.0) + 3
+    span_y = max(max(ys) - min(ys), 1.0) + 3
+    scale = min(width / span_x, max_h / span_y)
+    figsize = (span_x * scale, max(min_h, span_y * scale))
+
+    fig, ax = plt.subplots(figsize=figsize)
+    plot_structure(seq, structure, mfe, ax=ax, title=title, **kw)
+    fig.tight_layout()
+    return fig, ax
