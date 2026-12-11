@@ -20,6 +20,12 @@ conda activate <env_name>
 pip install -r requirements.txt
 ```
 
+**Web APP**
+
+```bash
+python3 -m streamlit run app/app.py
+```
+
 **Train**
 
 ```bash
