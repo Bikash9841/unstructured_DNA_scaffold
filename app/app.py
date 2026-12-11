@@ -92,6 +92,7 @@ def make_sequence(source, seed, temperature, top_k, weights_name):
     if source == "Validated barcodes":
         bcs = get_barcodes()
         return "".join(rng.sample(bcs, TOTAL_LEN // len(bcs[0])))
+        # return bcs
     raise ValueError(source)
 
 
@@ -119,7 +120,7 @@ base_seed = st.sidebar.number_input(
 go = st.sidebar.button("Generate", type="primary", use_container_width=True)
 
 st.sidebar.caption(
-    "Generated sequences are 300 nt. Barcodes are 12 validated 25-mers joined. "
+    "Generated sequences are 300 nt. Barcodes are validated 25-mers. "
     "Promoters are 300 bp positives from `promoter_all`."
 )
 
